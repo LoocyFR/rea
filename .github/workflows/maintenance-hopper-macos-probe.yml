@@ -28,7 +28,7 @@ jobs:
         with:
           node-version-file: .nvmrc
           cache: npm
-      - name: Download and verify the official demo in a private directory
+      - name: Download and verify the official demo in the runner user Applications
         shell: bash
         run: |
           set -euo pipefail
@@ -44,11 +44,19 @@ jobs:
           source_app="$(python3 -c 'import pathlib,sys; apps=list(pathlib.Path(sys.argv[1]).glob("Hopper*.app")); assert len(apps)==1; print(apps[0])' "${probe}/mount")"
           codesign --verify --deep --strict "${source_app}"
           test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "${source_app}/Contents/Info.plist")" = com.cryptic-apps.hopper-web-4
-          ditto "${source_app}" "${probe}/Hopper.app"
-          echo "HOPPER_LAUNCHER_PATH=${probe}/Hopper.app/Contents/MacOS/hopper" >> "${GITHUB_ENV}"
-          /usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "${probe}/Hopper.app/Contents/Info.plist"
-          executable="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "${probe}/Hopper.app/Contents/Info.plist")"
-          shasum -a 256 "${probe}/Hopper.app/Contents/MacOS/${executable}"
+          mkdir -p "${HOME}/Applications"
+          app="${HOME}/Applications/$(basename "${source_app}")"
+          test ! -e "${app}"
+          ditto "${source_app}" "${app}"
+          codesign --verify --deep --strict "${app}"
+          echo "REA_HOPPER_PROBE_APP=${app}" >> "${GITHUB_ENV}"
+          echo "HOPPER_LAUNCHER_PATH=${app}/Contents/MacOS/hopper" >> "${GITHUB_ENV}"
+          mdimport "${app}" > "${probe}/evidence/spotlight.txt" 2>&1 || true
+          mdls "${app}" >> "${probe}/evidence/spotlight.txt" 2>&1 || true
+          mdfind "kMDItemCFBundleIdentifier == 'com.cryptic-apps.hopper-web-4'" >> "${probe}/evidence/spotlight.txt" 2>&1 || true
+          /usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "${app}/Contents/Info.plist"
+          executable="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "${app}/Contents/Info.plist")"
+          shasum -a 256 "${app}/Contents/MacOS/${executable}"
       - name: Build host-native fixtures and install the package privately
         shell: bash
         run: |
@@ -64,7 +72,7 @@ jobs:
         shell: bash
         run: |
           probe="${RUNNER_TEMP}/rea-hopper-probe"
-          open "${probe}/Hopper.app"
+          open "${REA_HOPPER_PROBE_APP}"
           sleep 3
           osascript > "${probe}/evidence/demo-ui.txt" 2>&1 <<'APPLESCRIPT' || true
           tell application "System Events"
@@ -74,16 +82,17 @@ jobs:
               set frontmost of hopperApp to true
               repeat with hopperWindow in windows of hopperApp
                 set observations to observations & (name of hopperWindow) & linefeed
-                repeat with control in buttons of hopperWindow
-                  set label to name of control
-                  set observations to observations & label & linefeed
-                  if label is in {"Try Demo", "Demo", "Continue Demo", "Enter Demo", "Try the Demo"} then click control
+                repeat with demoButton in buttons of hopperWindow
+                  set buttonText to name of demoButton
+                  set observations to observations & buttonText & linefeed
+                  if buttonText is "Try the Demo" then click demoButton
                 end repeat
               end repeat
             end repeat
             return observations
           end tell
           APPLESCRIPT
+          sleep 3
           screencapture -x "${probe}/evidence/before-verification.png" || true
           node --input-type=module > "${probe}/evidence/helper-help.txt" 2>&1 <<'JS'
           import {execFile} from 'node:child_process';
