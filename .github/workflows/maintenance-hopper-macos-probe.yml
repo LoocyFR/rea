@@ -28,7 +28,7 @@ jobs:
         with:
           node-version-file: .nvmrc
           cache: npm
-      - name: Download and verify the official demo in the runner user Applications
+      - name: Download and verify the official demo at its canonical application path
         shell: bash
         run: |
           set -euo pipefail
@@ -44,8 +44,7 @@ jobs:
           source_app="$(python3 -c 'import pathlib,sys; apps=list(pathlib.Path(sys.argv[1]).glob("Hopper*.app")); assert len(apps)==1; print(apps[0])' "${probe}/mount")"
           codesign --verify --deep --strict "${source_app}"
           test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "${source_app}/Contents/Info.plist")" = com.cryptic-apps.hopper-web-4
-          mkdir -p "${HOME}/Applications"
-          app="${HOME}/Applications/$(basename "${source_app}")"
+          app="/Applications/$(basename "${source_app}")"
           test ! -e "${app}"
           ditto "${source_app}" "${app}"
           codesign --verify --deep --strict "${app}"
@@ -110,6 +109,38 @@ jobs:
             return observations
           end tell
           APPLESCRIPT
+          sleep 3
+          screencapture -x "${probe}/evidence/demo-before-press.png" || true
+          cat > "${probe}/demo-init.swift" <<'SWIFT'
+          import AppKit
+          import Vision
+          import CoreGraphics
+          import Foundation
+          let screenshot = URL(fileURLWithPath: CommandLine.arguments[1])
+          let request = VNRecognizeTextRequest()
+          request.recognitionLevel = .accurate
+          try VNImageRequestHandler(url: screenshot).perform([request])
+          let matches = (request.results ?? []).filter {
+              $0.topCandidates(1).first?.string == "Try the Demo"
+          }
+          guard matches.count == 1, let offered = matches.first else {
+              print("Expected one offered Try the Demo button; observed \(matches.count)")
+              exit(1)
+          }
+          guard CGPreflightPostEventAccess() else {
+              print("Host does not permit posting the offered demo button click")
+              exit(1)
+          }
+          let bounds = CGDisplayBounds(CGMainDisplayID())
+          let point = CGPoint(x: bounds.minX + offered.boundingBox.midX * bounds.width,
+                              y: bounds.minY + (1 - offered.boundingBox.midY) * bounds.height)
+          CGEvent(mouseEventSource: nil, mouseType: .leftMouseDown,
+                  mouseCursorPosition: point, mouseButton: .left)?.post(tap: .cghidEventTap)
+          CGEvent(mouseEventSource: nil, mouseType: .leftMouseUp,
+                  mouseCursorPosition: point, mouseButton: .left)?.post(tap: .cghidEventTap)
+          print("Pressed the exact offered Try the Demo label at \(point)")
+          SWIFT
+          xcrun swift "${probe}/demo-init.swift" "${probe}/evidence/demo-before-press.png" > "${probe}/evidence/demo-press.txt" 2>&1 || true
           sleep 3
           screencapture -x "${probe}/evidence/before-verification.png" || true
           node --input-type=module > "${probe}/evidence/helper-help.txt" 2>&1 <<'JS'
