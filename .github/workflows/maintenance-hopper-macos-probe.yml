@@ -64,7 +64,9 @@ jobs:
               pathlib.Path(sys.argv[2]).write_bytes(data)
           else:
               pathlib.Path(sys.argv[2]).write_text(f"Binary helper: {len(data)} bytes\n")
+              pathlib.Path(sys.argv[2]).with_suffix(".bin").write_bytes(data)
           PYHELPER
+          /usr/bin/strings "${app}/Contents/MacOS/hopper" > "${probe}/evidence/helper-strings.txt"
       - name: Build host-native fixtures and install the package privately
         shell: bash
         run: |
@@ -90,10 +92,18 @@ jobs:
               set frontmost of hopperApp to true
               repeat with hopperWindow in windows of hopperApp
                 set observations to observations & (name of hopperWindow) & linefeed
-                repeat with demoButton in buttons of hopperWindow
-                  set buttonText to name of demoButton
-                  set observations to observations & buttonText & linefeed
-                  if buttonText is "Try the Demo" then click demoButton
+                repeat with demoButton in entire contents of hopperWindow
+                  try
+                    if role of demoButton is "AXButton" then
+                      set buttonText to name of demoButton
+                      set observations to observations & buttonText & linefeed
+                      if buttonText is "Try the Demo" then
+                        perform action "AXPress" of demoButton
+                        set observations to observations & "Pressed offered Try the Demo" & linefeed
+                        exit repeat
+                      end if
+                    end if
+                  end try
                 end repeat
               end repeat
             end repeat
