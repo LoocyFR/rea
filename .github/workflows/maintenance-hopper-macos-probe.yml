@@ -202,7 +202,15 @@ jobs:
           probe="${RUNNER_TEMP}/rea-hopper-probe"
           mkdir -p "${probe}/evidence"
           screencapture -x "${probe}/evidence/desktop.png" || true
-          ps -axo pid,ppid,command | awk '/Hopper|WindowServer/' > "${probe}/evidence/processes.txt" || true
+          ps -axo pid,ppid,command | awk '/Hopper|WindowServer|rea|node/' > "${probe}/evidence/processes.txt" || true
+          python3 > "${probe}/evidence/remaining-runtime-paths.json" <<'PYRUNTIME'
+          import json, pathlib, os
+          items=[]
+          for path in pathlib.Path('/tmp').glob('rea-*'):
+              st=path.lstat()
+              items.append({'path':str(path),'mode':oct(st.st_mode),'symlink':os.readlink(path) if path.is_symlink() else None,'children':[x.name for x in path.iterdir()] if path.is_dir() else None})
+          print(json.dumps(items,indent=2))
+          PYRUNTIME
           osascript -e 'tell application "System Events" to set hopperApps to every application process whose bundle identifier is "com.cryptic-apps.hopper-web-4"' -e 'tell application "System Events" to get {name, visible} of item 1 of hopperApps' > "${probe}/evidence/gui.txt" 2>&1 || true
       - uses: actions/upload-artifact@v4
         if: always()
