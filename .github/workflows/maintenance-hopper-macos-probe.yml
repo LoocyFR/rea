@@ -57,6 +57,14 @@ jobs:
           /usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "${app}/Contents/Info.plist"
           executable="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "${app}/Contents/Info.plist")"
           shasum -a 256 "${app}/Contents/MacOS/${executable}"
+          python3 - "${app}/Contents/MacOS/hopper" "${probe}/evidence/official-helper.txt" <<'PYHELPER'
+          import pathlib, sys
+          data = pathlib.Path(sys.argv[1]).read_bytes()
+          if data.startswith(b"#!") and len(data) <= 65536:
+              pathlib.Path(sys.argv[2]).write_bytes(data)
+          else:
+              pathlib.Path(sys.argv[2]).write_text(f"Binary helper: {len(data)} bytes\n")
+          PYHELPER
       - name: Build host-native fixtures and install the package privately
         shell: bash
         run: |
