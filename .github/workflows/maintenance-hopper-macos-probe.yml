@@ -155,9 +155,46 @@ jobs:
         continue-on-error: true
         shell: bash
         run: |
+          set -uo pipefail
+          probe="${RUNNER_TEMP}/rea-hopper-probe"
+          cat > "${probe}/authorize-hopper.swift" <<'SWIFT'
+          import AppKit
+          import Vision
+          import CoreGraphics
+          import Foundation
+          let request = VNRecognizeTextRequest()
+          request.recognitionLevel = .accurate
+          try VNImageRequestHandler(url: URL(fileURLWithPath: CommandLine.arguments[1])).perform([request])
+          let observations = request.results ?? []
+          let texts = observations.compactMap { $0.topCandidates(1).first?.string }
+          let message = texts.joined(separator: " ")
+          guard message.contains("hosted-compute-agent"),
+                message.contains("Hopper"), message.contains("control") else { exit(2) }
+          let buttons = observations.filter { $0.topCandidates(1).first?.string == "Allow" }
+          guard buttons.count == 1, let button = buttons.first,
+                CGPreflightPostEventAccess() else { exit(3) }
+          let bounds = CGDisplayBounds(CGMainDisplayID())
+          let point = CGPoint(x: bounds.minX + button.boundingBox.midX * bounds.width,
+                              y: bounds.minY + (1 - button.boundingBox.midY) * bounds.height)
+          CGEvent(mouseEventSource: nil, mouseType: .leftMouseDown,
+                  mouseCursorPosition: point, mouseButton: .left)?.post(tap: .cghidEventTap)
+          CGEvent(mouseEventSource: nil, mouseType: .leftMouseUp,
+                  mouseCursorPosition: point, mouseButton: .left)?.post(tap: .cghidEventTap)
+          print("Allowed the runner agent to control only Hopper using the displayed OS prompt: \(message)")
+          SWIFT
+          xcrun swiftc "${probe}/authorize-hopper.swift" -o "${probe}/authorize-hopper"
           node scripts/verify-real-hopper.mjs \
-            > "${RUNNER_TEMP}/rea-hopper-probe/evidence/real-hopper.json" \
-            2> "${RUNNER_TEMP}/rea-hopper-probe/evidence/real-hopper.stderr"
+            > "${probe}/evidence/real-hopper.json" \
+            2> "${probe}/evidence/real-hopper.stderr" &
+          verification_pid=$!
+          for observation in $(seq 1 45); do
+            kill -0 "${verification_pid}" 2>/dev/null || break
+            screencapture -x "${probe}/evidence/authorization.png" || true
+            "${probe}/authorize-hopper" "${probe}/evidence/authorization.png" \
+              >> "${probe}/evidence/authorization.txt" 2>&1 || true
+            sleep 3
+          done
+          wait "${verification_pid}"
       - name: Capture the owned runner's GUI and process observations
         if: always()
         shell: bash
